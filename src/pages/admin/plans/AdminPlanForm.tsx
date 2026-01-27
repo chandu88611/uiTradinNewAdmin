@@ -1,3 +1,7 @@
+/* =================================
+   AdminPlanForm.tsx (v2 – proper)
+   ================================= */
+
 import React, { useEffect, useMemo } from "react";
 import { Form, message } from "antd";
 import { useNavigate, useParams } from "react-router-dom";
@@ -7,18 +11,70 @@ import {
   useAdminCreatePlanMutation,
   useAdminGetPlanQuery,
   useAdminUpdatePlanMutation,
-  type BillingInterval,
-  type ExecutionFlow,
-  type MarketCategory,
-  type CreatePlanPayload,
-  type UpdatePlanPayload,
 } from "../../../services/subscriptionPlanApi";
+
+type PlanType = "BASIC" | "PRO" | "ELITE" | "BUNDLE";
+type MarketCode = "NSE" | "BSE" | "FOREX" | "CRYPTO";
+
+type BillingCycle = "MONTHLY" | "YEARLY";
+
+type V2Pricing = {
+  billing_cycle: BillingCycle;
+  currency: "INR";
+  price_inr: number;
+  is_free?: boolean;
+  metadata?: Record<string, any>;
+};
+
+type V2Limits = {
+  min_balance?: number | null;
+  max_daily_trade?: number | null;
+  max_lot_per_trade?: number | null;
+  max_trades_per_week?: number | null;
+  max_connected_accounts?: number | null;
+  max_copy_following_accounts?: number | null;
+  metadata?: Record<string, any>;
+};
+
+type V2Features = {
+  copy_trading?: boolean;
+  priority_support?: boolean;
+  strategies_enabled?: boolean;
+  alerts_source?: string; // "tradingview"
+  max_accounts?: number | null;
+};
+
+type V2PlanPayload = {
+  planCode: string;
+  name: string;
+  description?: string | null;
+  plan_type: PlanType;
+  is_active: boolean;
+
+  included_markets: MarketCode[]; // we store codes (backend can map to IDs)
+  pricing: V2Pricing[];
+  limits: V2Limits;
+  features: V2Features;
+
+  metadata?: Record<string, any>;
+};
 
 const inputBase =
   "w-full bg-slate-950 border border-slate-700 px-3 py-2 rounded-lg text-slate-200 outline-none text-sm focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/10 disabled:opacity-60 disabled:cursor-not-allowed";
 const labelBase = "text-xs text-slate-400";
 const panelBase =
   "bg-slate-900/40 border border-slate-800 rounded-xl p-6 space-y-5";
+
+const MARKET_OPTIONS: { value: MarketCode; label: string }[] = [
+  { value: "NSE", label: "NSE" },
+  { value: "BSE", label: "BSE" },
+  { value: "FOREX", label: "Forex" },
+  { value: "CRYPTO", label: "Crypto" },
+];
+
+const toBool = (v: any) => v === true || v === "true" || v === 1 || v === "1";
+
+const safeObj = (v: any) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
 
 const AdminPlanForm: React.FC = () => {
   const nav = useNavigate();
@@ -35,105 +91,186 @@ const AdminPlanForm: React.FC = () => {
 
   useEffect(() => {
     if (!isEdit) return;
-    const plan = data?.data;
+    const plan: any = data?.data;
     if (!plan) return;
 
-    const maxLot =
-      plan.maxLotPerTrade != null && String(plan.maxLotPerTrade).trim() !== ""
-        ? Number(plan.maxLotPerTrade)
-        : null;
+    const meta = safeObj(plan.metadata);
+    const features = safeObj(plan.features ?? plan.featureFlags);
+
+    // plan_type
+    const planType = ((plan.plan_type ?? meta.plan_type ?? "BASIC") as string).toUpperCase() as PlanType;
+
+    // included_markets can be [{code}] or ["NSE"]
+    const includedRaw = plan.included_markets ?? meta.included_markets ?? [];
+    const included_markets: MarketCode[] = Array.isArray(includedRaw)
+      ? includedRaw
+          .map((x: any) => (typeof x === "string" ? x : x?.code))
+          .filter(Boolean)
+          .map((s: string) => s.toUpperCase())
+          .filter((c: string) => ["NSE", "BSE", "FOREX", "CRYPTO"].includes(c)) as MarketCode[]
+      : [];
+
+    // pricing
+    const pricingArr: any[] = Array.isArray(plan.pricing) ? plan.pricing : [];
+    const monthly = pricingArr.find((p) => String(p?.billing_cycle ?? "").toUpperCase() === "MONTHLY");
+    const yearly = pricingArr.find((p) => String(p?.billing_cycle ?? "").toUpperCase() === "YEARLY");
+
+    // limits
+    const limits = safeObj(plan.limits);
+
+    // modules
+    const strategies_enabled = toBool(features.strategies_enabled ?? meta.strategies_enabled);
+    const copy_trading = toBool(features.copy_trading ?? features.copyTrading);
+    const priority_support = toBool(features.priority_support ?? features.prioritySupport);
+    const alerts_source = (meta.alerts_source ?? features.alerts_source ?? "tradingview") as string;
 
     form.setFieldsValue({
       planCode: plan.planCode,
       name: plan.name,
       description: plan.description ?? "",
-      category: plan.category,
-      executionFlow: plan.executionFlow,
-      priceCents: plan.priceCents,
-      currency: plan.currency,
-      interval: plan.interval,
-      isActive: plan.isActive,
-      maxActiveStrategies: plan.maxActiveStrategies ?? null,
-      maxConnectedAccounts: plan.maxConnectedAccounts ?? null,
-      maxDailyTrades: plan.maxDailyTrades ?? null,
-      maxLotPerTrade: maxLot,
-      featureFlags: plan.featureFlags ? JSON.stringify(plan.featureFlags, null, 2) : "",
-      metadata: plan.metadata ? JSON.stringify(plan.metadata, null, 2) : "",
+
+      plan_type: planType,
+      is_active: !!plan.isActive,
+
+      included_markets,
+
+      // pricing (simple 2 inputs)
+      monthly_price_inr: monthly?.price_inr ?? null,
+      yearly_price_inr: yearly?.price_inr ?? null,
+      currency: "INR",
+
+      // limits
+      min_balance: limits.min_balance ?? null,
+      max_daily_trade: limits.max_daily_trade ?? null,
+      max_lot_per_trade: limits.max_lot_per_trade ?? null,
+      max_trades_per_week: limits.max_trades_per_week ?? null,
+      max_connected_accounts: limits.max_connected_accounts ?? null,
+      max_copy_following_accounts: limits.max_copy_following_accounts ?? null,
+
+      // features
+      strategies_enabled,
+      copy_trading,
+      priority_support,
+      alerts_source,
+      max_accounts: features.max_accounts != null ? Number(features.max_accounts) : null,
+
+      // raw json (optional)
+      metadata_json: JSON.stringify(meta, null, 2),
+      features_json: JSON.stringify(features, null, 2),
     });
   }, [isEdit, data, form]);
 
-  const safeParseJson = (raw: string | undefined) => {
+  const safeParseJsonObj = (raw?: string) => {
     const v = raw?.trim();
-    if (!v) return null;
-    return JSON.parse(v);
+    if (!v) return {};
+    const parsed = JSON.parse(v);
+    return safeObj(parsed);
   };
 
   const onSubmit = async () => {
     try {
       const values = await form.validateFields();
 
-      let featureFlags: Record<string, any> | null = null;
-      let metadata: Record<string, any> | null = null;
+      const metaFromEditor = safeParseJsonObj(values.metadata_json);
+      const featuresFromEditor = safeParseJsonObj(values.features_json);
 
-      try {
-        featureFlags = safeParseJson(values.featureFlags);
-        metadata = safeParseJson(values.metadata);
-      } catch {
-        message.error("Invalid JSON in featureFlags / metadata");
-        return;
+      const plan_type: PlanType = String(values.plan_type || "BASIC").toUpperCase() as PlanType;
+
+      const included_markets: MarketCode[] = Array.isArray(values.included_markets)
+        ? values.included_markets
+        : [];
+
+      const monthlyPrice = values.monthly_price_inr != null && String(values.monthly_price_inr).trim() !== ""
+        ? Number(values.monthly_price_inr)
+        : null;
+      const yearlyPrice = values.yearly_price_inr != null && String(values.yearly_price_inr).trim() !== ""
+        ? Number(values.yearly_price_inr)
+        : null;
+
+      const pricing: V2Pricing[] = [];
+      if (monthlyPrice != null) {
+        pricing.push({
+          billing_cycle: "MONTHLY",
+          currency: "INR",
+          price_inr: monthlyPrice,
+          is_free: monthlyPrice === 0,
+          metadata: { cycle: "MONTHLY" },
+        });
+      }
+      if (yearlyPrice != null) {
+        pricing.push({
+          billing_cycle: "YEARLY",
+          currency: "INR",
+          price_inr: yearlyPrice,
+          is_free: yearlyPrice === 0,
+          metadata: { cycle: "YEARLY" },
+        });
       }
 
+      const limits: V2Limits = {
+        metadata: { generated: true },
+        min_balance: values.min_balance != null && String(values.min_balance).trim() !== "" ? Number(values.min_balance) : null,
+        max_daily_trade: values.max_daily_trade != null && String(values.max_daily_trade).trim() !== "" ? Number(values.max_daily_trade) : null,
+        max_lot_per_trade: values.max_lot_per_trade != null && String(values.max_lot_per_trade).trim() !== "" ? Number(values.max_lot_per_trade) : null,
+        max_trades_per_week: values.max_trades_per_week != null && String(values.max_trades_per_week).trim() !== "" ? Number(values.max_trades_per_week) : null,
+        max_connected_accounts: values.max_connected_accounts != null && String(values.max_connected_accounts).trim() !== "" ? Number(values.max_connected_accounts) : null,
+        max_copy_following_accounts:
+          values.max_copy_following_accounts != null && String(values.max_copy_following_accounts).trim() !== ""
+            ? Number(values.max_copy_following_accounts)
+            : null,
+      };
+
+      const features: V2Features = {
+        strategies_enabled: !!values.strategies_enabled,
+        copy_trading: !!values.copy_trading,
+        priority_support: !!values.priority_support,
+        alerts_source: String(values.alerts_source || "tradingview"),
+        max_accounts: values.max_accounts != null && String(values.max_accounts).trim() !== "" ? Number(values.max_accounts) : null,
+      };
+
+      // metadata: keep your v2 keys in one place
+      const metadata: Record<string, any> = {
+        ...metaFromEditor,
+        alerts_source: features.alerts_source,
+        strategies_enabled: features.strategies_enabled,
+        plan_type,
+        included_markets,
+      };
+
+      // features_json editor is optional; merge but enforce canonical keys
+      const mergedFeatures: Record<string, any> = {
+        ...featuresFromEditor,
+        copy_trading: features.copy_trading,
+        priority_support: features.priority_support,
+        strategies_enabled: features.strategies_enabled,
+        max_accounts: features.max_accounts,
+        alerts_source: features.alerts_source,
+      };
+
+      const payload: V2PlanPayload = {
+        planCode: String(values.planCode).trim(),
+        name: String(values.name).trim(),
+        description: values.description ? String(values.description).trim() : null,
+
+        plan_type,
+        is_active: !!values.is_active,
+
+        included_markets,
+        pricing,
+        limits,
+        features: mergedFeatures as any,
+
+        metadata,
+      };
+
+      // NOTE: Cast because your service types may still be legacy.
+      // Backend should accept this v2 shape.
       if (!isEdit) {
-        const payload: CreatePlanPayload = {
-          planCode: String(values.planCode).trim(),
-          name: String(values.name).trim(),
-          description: values.description ? String(values.description).trim() : null,
-
-          category: values.category as MarketCategory,
-          executionFlow: values.executionFlow as ExecutionFlow,
-
-          priceCents: Number(values.priceCents),
-          currency: values.currency ? String(values.currency).trim() : "INR",
-          interval: values.interval as BillingInterval,
-
-          isActive: !!values.isActive,
-
-          maxActiveStrategies: values.maxActiveStrategies ?? undefined,
-          maxConnectedAccounts: values.maxConnectedAccounts ?? undefined,
-          maxDailyTrades: values.maxDailyTrades ?? null,
-          maxLotPerTrade: values.maxLotPerTrade ?? null,
-
-          featureFlags,
-          metadata,
-        };
-
-        await createPlan(payload).unwrap();
+        await createPlan(payload as any).unwrap();
         message.success("Plan created");
         nav("/admin/plans");
       } else {
-        const payload: UpdatePlanPayload = {
-          name: values.name ? String(values.name).trim() : undefined,
-          description: values.description ? String(values.description).trim() : null,
-
-          category: values.category as MarketCategory,
-          executionFlow: values.executionFlow as ExecutionFlow,
-
-          priceCents: values.priceCents != null ? Number(values.priceCents) : undefined,
-          currency: values.currency ? String(values.currency).trim() : undefined,
-          interval: values.interval as BillingInterval,
-
-          isActive: !!values.isActive,
-
-          maxActiveStrategies: values.maxActiveStrategies ?? undefined,
-          maxConnectedAccounts: values.maxConnectedAccounts ?? undefined,
-          maxDailyTrades: values.maxDailyTrades ?? null,
-          maxLotPerTrade: values.maxLotPerTrade ?? null,
-
-          featureFlags,
-          metadata,
-        };
-
-        await updatePlan({ planId: planId!, body: payload }).unwrap();
+        await updatePlan({ planId: planId!, body: payload as any }).unwrap();
         message.success("Plan updated");
         nav("/admin/plans");
       }
@@ -146,14 +283,14 @@ const AdminPlanForm: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* HEADER (same vibe as StrategySettings) */}
+      {/* HEADER */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-slate-100">
             {isEdit ? "Edit Plan" : "Create Plan"}
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            Category + Execution Flow controls which strategies can be linked.
+            v2: Plans are tier-based and can include multiple markets. Execution eligibility is derived from connected accounts + strategy scope.
           </p>
         </div>
 
@@ -179,9 +316,16 @@ const AdminPlanForm: React.FC = () => {
         form={form}
         layout="vertical"
         initialValues={{
-          isActive: true,
+          plan_type: "BASIC",
+          is_active: true,
           currency: "INR",
-          interval: "monthly",
+          included_markets: ["NSE", "BSE", "FOREX", "CRYPTO"],
+          alerts_source: "tradingview",
+          strategies_enabled: false,
+          copy_trading: false,
+          priority_support: false,
+          metadata_json: "{}",
+          features_json: "{}",
         }}
       >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -192,27 +336,15 @@ const AdminPlanForm: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className={labelBase}>Plan Code</label>
-                <Form.Item
-                  name="planCode"
-                  rules={[{ required: true, message: "Plan Code is required" }]}
-                  noStyle
-                >
-                  <input
-                    disabled={isEdit}
-                    placeholder="FOREX_PRO_MONTHLY"
-                    className={inputBase}
-                  />
+                <Form.Item name="planCode" rules={[{ required: true, message: "Plan Code is required" }]} noStyle>
+                  <input disabled={isEdit} placeholder="BASIC_ALL" className={inputBase} />
                 </Form.Item>
               </div>
 
               <div>
                 <label className={labelBase}>Plan Name</label>
-                <Form.Item
-                  name="name"
-                  rules={[{ required: true, message: "Plan Name is required" }]}
-                  noStyle
-                >
-                  <input placeholder="Forex Pro" className={inputBase} />
+                <Form.Item name="name" rules={[{ required: true, message: "Plan Name is required" }]} noStyle>
+                  <input placeholder="Basic All" className={inputBase} />
                 </Form.Item>
               </div>
             </div>
@@ -220,64 +352,77 @@ const AdminPlanForm: React.FC = () => {
             <div>
               <label className={labelBase}>Description</label>
               <Form.Item name="description" noStyle>
-                <textarea
-                  rows={3}
-                  placeholder="Short description..."
-                  className={inputBase}
-                />
+                <textarea rows={3} placeholder="Short description..." className={inputBase} />
               </Form.Item>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Plan type */}
               <div>
-                <label className={labelBase}>Market Category</label>
-                <Form.Item
-                  name="category"
-                  rules={[{ required: true, message: "Market Category is required" }]}
-                  noStyle
-                >
+                <label className={labelBase}>Plan Type (Tier)</label>
+                <Form.Item name="plan_type" rules={[{ required: true }]} noStyle>
                   <select className={inputBase}>
-                    <option value="" disabled>
-                      Select category
-                    </option>
-                    <option value="FOREX">Forex</option>
-                    <option value="INDIA">Indian Market</option>
-                    <option value="CRYPTO">Crypto</option>
+                    <option value="BASIC">BASIC</option>
+                    <option value="PRO">PRO</option>
+                    <option value="ELITE">ELITE</option>
+                    <option value="BUNDLE">BUNDLE</option>
                   </select>
                 </Form.Item>
+                <div className="text-[11px] text-slate-500 mt-2">
+                  Only these tiers exist in v2 (no market-specific plan category).
+                </div>
               </div>
 
+              {/* Included markets */}
               <div>
-                <label className={labelBase}>Execution Flow</label>
-                <Form.Item
-                  name="executionFlow"
-                  rules={[{ required: true, message: "Execution Flow is required" }]}
-                  noStyle
-                >
-                  <select className={inputBase}>
-                    <option value="" disabled>
-                      Select flow
-                    </option>
-                    <option value="PINE_CONNECTOR">Pine Connector</option>
-                    <option value="MANAGED">Managed</option>
-                    <option value="API">API</option>
-                  </select>
+                <label className={labelBase}>Included Markets</label>
+                <Form.Item name="included_markets" noStyle>
+                  <div className="grid grid-cols-2 gap-2">
+                    {MARKET_OPTIONS.map((m) => (
+                      <label
+                        key={m.value}
+                        className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2"
+                      >
+                        <Form.Item name="included_markets" noStyle>
+                          <></>
+                        </Form.Item>
+                        {/* We use Form's value directly via Form.Item below */}
+                        <Form.Item
+                          shouldUpdate={(prev, next) => prev.included_markets !== next.included_markets}
+                          noStyle
+                        >
+                          {({ getFieldValue, setFieldsValue }) => {
+                            const arr: MarketCode[] = getFieldValue("included_markets") || [];
+                            const checked = arr.includes(m.value);
+                            return (
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const nextArr = e.target.checked
+                                    ? Array.from(new Set([...arr, m.value]))
+                                    : arr.filter((x) => x !== m.value);
+                                  setFieldsValue({ included_markets: nextArr });
+                                }}
+                                className="h-4 w-4 rounded border-slate-700 bg-slate-900"
+                              />
+                            );
+                          }}
+                        </Form.Item>
+                        <span className="text-sm text-slate-200">{m.label}</span>
+                      </label>
+                    ))}
+                  </div>
                 </Form.Item>
               </div>
             </div>
 
             {/* Active */}
-            <Form.Item name="isActive" valuePropName="checked">
+            <Form.Item name="is_active" valuePropName="checked">
               <label className="flex items-center gap-3">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-900"
-                />
+                <input type="checkbox" className="h-4 w-4 rounded border-slate-700 bg-slate-900" />
                 <span className="text-slate-300 text-sm">Active</span>
-
-                {isEdit && isLoading && (
-                  <span className="text-xs text-slate-500 ml-2">Loading plan…</span>
-                )}
+                {isEdit && isLoading && <span className="text-xs text-slate-500 ml-2">Loading…</span>}
               </label>
             </Form.Item>
           </div>
@@ -288,46 +433,29 @@ const AdminPlanForm: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className={labelBase}>Price (in cents)</label>
-                <Form.Item
-                  name="priceCents"
-                  rules={[{ required: true, message: "Price is required" }]}
-                  noStyle
-                >
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="49900 (₹499)"
-                    className={inputBase}
-                  />
+                <label className={labelBase}>Monthly (INR)</label>
+                <Form.Item name="monthly_price_inr" noStyle>
+                  <input type="number" min={0} placeholder="799" className={inputBase} />
+                </Form.Item>
+              </div>
+
+              <div>
+                <label className={labelBase}>Yearly (INR)</label>
+                <Form.Item name="yearly_price_inr" noStyle>
+                  <input type="number" min={0} placeholder="7990" className={inputBase} />
                 </Form.Item>
               </div>
 
               <div>
                 <label className={labelBase}>Currency</label>
-                <Form.Item
-                  name="currency"
-                  rules={[{ required: true, message: "Currency is required" }]}
-                  noStyle
-                >
-                  <input placeholder="INR" className={inputBase} />
+                <Form.Item name="currency" noStyle>
+                  <input disabled className={inputBase} />
                 </Form.Item>
               </div>
+            </div>
 
-              <div>
-                <label className={labelBase}>Billing Interval</label>
-                <Form.Item
-                  name="interval"
-                  rules={[{ required: true, message: "Billing Interval is required" }]}
-                  noStyle
-                >
-                  <select className={inputBase}>
-                    <option value="monthly">Monthly</option>
-                    <option value="yearly">Yearly</option>
-                    <option value="lifetime">Lifetime</option>
-                  </select>
-                </Form.Item>
-              </div>
+            <div className="text-[11px] text-slate-500">
+              Leave a field empty if you don’t offer that billing cycle.
             </div>
           </div>
 
@@ -337,85 +465,130 @@ const AdminPlanForm: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className={labelBase}>Max Active Strategies</label>
-                <Form.Item name="maxActiveStrategies" noStyle>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="e.g. 3"
-                    className={inputBase}
-                  />
+                <label className={labelBase}>Min Balance</label>
+                <Form.Item name="min_balance" noStyle>
+                  <input type="number" min={0} placeholder="5000" className={inputBase} />
                 </Form.Item>
               </div>
 
               <div>
-                <label className={labelBase}>Max Connected Accounts</label>
-                <Form.Item name="maxConnectedAccounts" noStyle>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="e.g. 2"
-                    className={inputBase}
-                  />
-                </Form.Item>
-              </div>
-
-              <div>
-                <label className={labelBase}>Max Daily Trades</label>
-                <Form.Item name="maxDailyTrades" noStyle>
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="optional"
-                    className={inputBase}
-                  />
+                <label className={labelBase}>Max Daily Trade Value</label>
+                <Form.Item name="max_daily_trade" noStyle>
+                  <input type="number" min={0} placeholder="250000" className={inputBase} />
                 </Form.Item>
               </div>
 
               <div>
                 <label className={labelBase}>Max Lot / Trade</label>
-                <Form.Item name="maxLotPerTrade" noStyle>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    placeholder="optional"
-                    className={inputBase}
-                  />
+                <Form.Item name="max_lot_per_trade" noStyle>
+                  <input type="number" min={0} step="0.01" placeholder="3" className={inputBase} />
+                </Form.Item>
+              </div>
+
+              <div>
+                <label className={labelBase}>Max Trades / Week</label>
+                <Form.Item name="max_trades_per_week" noStyle>
+                  <input type="number" min={0} placeholder="200" className={inputBase} />
+                </Form.Item>
+              </div>
+
+              <div>
+                <label className={labelBase}>Max Connected Accounts</label>
+                <Form.Item name="max_connected_accounts" noStyle>
+                  <input type="number" min={0} placeholder="3" className={inputBase} />
+                </Form.Item>
+              </div>
+
+              <div>
+                <label className={labelBase}>Max Copy Following Accounts</label>
+                <Form.Item name="max_copy_following_accounts" noStyle>
+                  <input type="number" min={0} placeholder="0" className={inputBase} />
                 </Form.Item>
               </div>
             </div>
           </div>
 
-          {/* PANEL 4 — ADVANCED JSON */}
+          {/* PANEL 4 — FEATURES */}
           <div className={panelBase}>
-            <h3 className="text-lg font-semibold text-slate-200">Advanced</h3>
+            <h3 className="text-lg font-semibold text-slate-200">Features</h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className={labelBase}>Alerts Source</label>
+                <Form.Item name="alerts_source" noStyle>
+                  <select className={inputBase}>
+                    <option value="tradingview">TradingView</option>
+                    <option value="internal">Internal</option>
+                  </select>
+                </Form.Item>
+              </div>
+
+              <div>
+                <label className={labelBase}>Max Accounts (UI)</label>
+                <Form.Item name="max_accounts" noStyle>
+                  <input type="number" min={0} placeholder="1 / 3 / 5" className={inputBase} />
+                </Form.Item>
+                <div className="text-[11px] text-slate-500 mt-2">
+                  Optional UI hint; enforcement should use limits.max_connected_accounts.
+                </div>
+              </div>
+            </div>
+
+            <div className="border border-slate-800 rounded-xl p-4 bg-slate-950/30 space-y-3">
+              <div className="text-sm font-semibold text-slate-200">Capabilities</div>
+
+              <Form.Item name="strategies_enabled" valuePropName="checked" className="mb-0">
+                <label className="flex items-center gap-3">
+                  <input type="checkbox" className="h-4 w-4 rounded border-slate-700 bg-slate-900" />
+                  <span className="text-slate-300 text-sm">Strategies Enabled (Signals)</span>
+                </label>
+              </Form.Item>
+
+              <Form.Item name="copy_trading" valuePropName="checked" className="mb-0">
+                <label className="flex items-center gap-3">
+                  <input type="checkbox" className="h-4 w-4 rounded border-slate-700 bg-slate-900" />
+                  <span className="text-slate-300 text-sm">Copy Trading</span>
+                </label>
+              </Form.Item>
+
+              <Form.Item name="priority_support" valuePropName="checked" className="mb-0">
+                <label className="flex items-center gap-3">
+                  <input type="checkbox" className="h-4 w-4 rounded border-slate-700 bg-slate-900" />
+                  <span className="text-slate-300 text-sm">Priority Support</span>
+                </label>
+              </Form.Item>
+
+              <div className="text-[11px] text-slate-500">
+                These map to <b>features</b> and are mirrored into <b>metadata</b> (plan listing uses metadata + features).
+              </div>
+            </div>
+          </div>
+
+          {/* PANEL 5 — ADVANCED (optional, but practical) */}
+          <div className={panelBase}>
+            <h3 className="text-lg font-semibold text-slate-200">Advanced (Optional)</h3>
 
             <div>
-              <label className={labelBase}>Feature Flags (JSON)</label>
-              <Form.Item name="featureFlags" noStyle>
-                <textarea
-                  rows={8}
-                  className={inputBase}
-                  placeholder={`{\n  "webhook_enabled": true,\n  "ea_access": true,\n  "vps_included": false\n}`}
-                />
+              <label className={labelBase}>Metadata JSON</label>
+              <Form.Item name="metadata_json" noStyle>
+                <textarea rows={8} className={inputBase} placeholder={`{\n  "alerts_source": "tradingview"\n}`} />
               </Form.Item>
             </div>
 
             <div>
-              <label className={labelBase}>Metadata (JSON)</label>
-              <Form.Item name="metadata" noStyle>
-                <textarea
-                  rows={8}
-                  className={inputBase}
-                  placeholder={`{\n  "notes": "any extra data"\n}`}
-                />
+              <label className={labelBase}>Features JSON</label>
+              <Form.Item name="features_json" noStyle>
+                <textarea rows={8} className={inputBase} placeholder={`{\n  "copy_trading": false\n}`} />
               </Form.Item>
+            </div>
+
+            <div className="text-[11px] text-slate-500">
+              You can ignore these editors. The form will enforce the canonical v2 keys on save.
             </div>
           </div>
         </div>
 
-        {/* FOOTER ACTIONS (optional, like StrategySettings) */}
+        {/* FOOTER */}
         <div className="flex justify-end gap-3 pt-2">
           <button
             type="button"

@@ -5,7 +5,7 @@ export const baseApi = createApi({
   baseQuery: fetchBaseQuery({
     baseUrl:   'https://backend.globalalgotrading.com/'
   }),
-  tagTypes: ["SubscriptionPlan", "User", "Todos","UserSubscription"]
+  tagTypes: ["SubscriptionPlan", "User", "Todos","UserSubscription","AdminSettings"]
 ,
   endpoints: () => ({})
 })
