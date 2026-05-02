@@ -1,137 +1,225 @@
-// src/store/services/subscriptionPlanApi.ts
-import { baseApi } from "./baseApi"; // your existing RTK baseApi
+import { baseApi } from "./baseApi";
 
-export type MarketCategory = "FOREX" | "CRYPTO" | "INDIA";
-export type ExecutionFlow = "PINE_CONNECTOR" | "MANAGED" | "API";
-export type BillingInterval = "monthly" | "yearly" | "lifetime";
+export type PlanTypeCode = "BASIC" | "PREMIUM" | "ULTRA" | string;
+export type MarketCode = "FOREX" | "CRYPTO" | "INDIA" | string;
+export type BillingInterval = "monthly" | "yearly" | "lifetime" | string;
+
+export interface PlanPricing {
+  priceInr?: number;
+  currency?: string;
+  interval?: BillingInterval;
+  isFree?: boolean;
+}
+
+export interface PlanLimits {
+  maxConnectedAccounts?: number;
+  maxDailyTrades?: number;
+  maxActiveStrategies?: number;
+  maxLotPerTrade?: number | string | null;
+  [key: string]: any;
+}
+
+export type PlanFeatures = Record<string, any>;
 
 export interface SubscriptionPlan {
   id: number;
-  planCode: string;
   name: string;
-  description: string | null;
+  description?: string | null;
+  isActive?: boolean;
 
-  priceCents: number;
-  currency: string;
-  interval: BillingInterval;
+  planTypeCode?: PlanTypeCode;
+  marketCode?: MarketCode;
 
-  category: MarketCategory;
-  executionFlow: ExecutionFlow;
+  pricing?: PlanPricing | null;
+  limits?: PlanLimits | null;
+  features?: PlanFeatures | null;
+  metadata?: Record<string, any> | null;
 
-  maxActiveStrategies: number;
-  maxConnectedAccounts: number;
-  maxDailyTrades: number | null;
-  maxLotPerTrade: string | null;
+  strategyId?: number | null;
 
-  featureFlags: Record<string, any> | null;
-  isActive: boolean;
+  webhookToken?: string | null;
 
-  metadata: Record<string, any> | null;
+  createdAt?: string;
+  updatedAt?: string;
 
-  createdAt: string;
-  updatedAt: string;
+  // keep backward compatibility if backend returns old fields also
+  planCode?: string;
+  priceCents?: number;
+  currency?: string;
+  interval?: BillingInterval;
+  category?: string;
+  executionFlow?: string;
+  featureFlags?: Record<string, any> | null;
 }
 
 export interface PlansQuery {
   chunkSize?: number;
   initialOffset?: number;
   searchParam?: string;
-  category?: MarketCategory;
-  executionFlow?: ExecutionFlow;
+  planTypeCode?: PlanTypeCode;
+  marketCode?: MarketCode;
   isActive?: boolean;
 }
 
 export interface CreatePlanPayload {
-  planCode: string;
   name: string;
   description?: string | null;
-
-  priceCents: number;
-  currency?: string;
-  interval: BillingInterval;
-
-  category: MarketCategory;
-  executionFlow: ExecutionFlow;
-
-  maxActiveStrategies?: number;
-  maxConnectedAccounts?: number;
-  maxDailyTrades?: number | null;
-  maxLotPerTrade?: number | null;
-
-  featureFlags?: Record<string, any> | null;
   isActive?: boolean;
+
   metadata?: Record<string, any> | null;
+
+  planTypeCode: PlanTypeCode;
+  marketCode: MarketCode;
+
+  pricing: PlanPricing;
+  limits?: PlanLimits;
+  features?: PlanFeatures;
+
+  strategyId?: number | null;
 }
 
-export interface UpdatePlanPayload extends Partial<CreatePlanPayload> {}
+export interface UpdatePlanPayload {
+  name?: string;
+  description?: string | null;
+  isActive?: boolean;
+
+  metadata?: Record<string, any> | null;
+
+  planTypeCode?: PlanTypeCode;
+  marketCode?: MarketCode;
+
+  pricing?: Partial<PlanPricing>;
+  limits?: Partial<PlanLimits>;
+  features?: PlanFeatures;
+
+  strategyId?: number | null;
+}
+
+export interface ApiResponse<T> {
+  message: string;
+  data: T;
+}
+
+export interface PlanWebhookTokenResponse {
+  webhookToken: string;
+  token?: string;
+}
 
 export const subscriptionPlanApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
-    // ADMIN: list plans (paginated)
+    // ADMIN: list all plans
     adminGetPlans: builder.query<
-      { message: string; data: [SubscriptionPlan[], number] },
-      PlansQuery
+      ApiResponse<SubscriptionPlan[] | [SubscriptionPlan[], number]>,
+      PlansQuery | void
     >({
       query: (params) => ({
         url: "/admin/plans/subscription-plan/all",
         method: "GET",
-        params,
+        params: params ?? undefined,
       }),
       providesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: get single
-    adminGetPlan: builder.query<{ message: string; data: SubscriptionPlan }, number>({
-      query: (planId) => `admin/plans/subscription-plan/${planId}`,
-      providesTags: (_r, _e, id) => [{ type: "SubscriptionPlan", id }],
+    // PUBLIC/APP: active plans list
+    listActivePlans: builder.query<
+      ApiResponse<SubscriptionPlan[] | [SubscriptionPlan[], number]>,
+      PlansQuery | void
+    >({
+      query: (params) => ({
+        url: "/admin/plans/subscription-plan/list",
+        method: "GET",
+        params: params ?? undefined,
+      }),
+      providesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: create
-    adminCreatePlan: builder.mutation<{ message: string; data: SubscriptionPlan }, CreatePlanPayload>({
+    // ADMIN: get single plan
+    adminGetPlan: builder.query<ApiResponse<SubscriptionPlan>, number>({
+      query: (planId) => ({
+        url: `/admin/plans/subscription-plan/${planId}`,
+        method: "GET",
+      }),
+      providesTags: (_result, _error, id) => [
+        { type: "SubscriptionPlan", id },
+      ],
+    }),
+
+    // ADMIN: create plan
+    adminCreatePlan: builder.mutation<
+      ApiResponse<SubscriptionPlan>,
+      CreatePlanPayload
+    >({
       query: (body) => ({
-        url: "admin/plans/subscription-plan",
+        url: "/admin/plans/subscription-plan",
         method: "POST",
         body,
       }),
       invalidatesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: update
-    adminUpdatePlan: builder.mutation<{ message: string }, { planId: number; body: UpdatePlanPayload }>({
+    // ADMIN: update plan
+    adminUpdatePlan: builder.mutation<
+      ApiResponse<SubscriptionPlan>,
+      { planId: number; body: UpdatePlanPayload }
+    >({
       query: ({ planId, body }) => ({
-        url: `admin/plans/subscription-plan/${planId}`,
+        url: `/admin/plans/subscription-plan/${planId}`,
         method: "PATCH",
         body,
       }),
-      invalidatesTags: (_r, _e, arg) => ["SubscriptionPlan", { type: "SubscriptionPlan", id: arg.planId }],
+      invalidatesTags: (_result, _error, arg) => [
+        "SubscriptionPlan",
+        { type: "SubscriptionPlan", id: arg.planId },
+      ],
     }),
 
-    // ADMIN: delete (soft -> deactivate)
-    adminDeletePlan: builder.mutation<{ message: string }, number>({
+    // ADMIN: soft delete/deactivate plan
+    adminDeletePlan: builder.mutation<ApiResponse<unknown>, number>({
       query: (planId) => ({
-        url: `admin/plans/subscription-plan/${planId}`,
+        url: `/admin/plans/subscription-plan/${planId}`,
         method: "DELETE",
       }),
       invalidatesTags: ["SubscriptionPlan"],
     }),
 
-    // PUBLIC: active list
-    listActivePlans: builder.query<{ message: string; data: SubscriptionPlan[] }, { category?: MarketCategory; executionFlow?: ExecutionFlow } | void>({
-      query: (params) => ({
-        url: "admin/plans/subscription-plan/list",
+    // ADMIN: get plan webhook token
+    adminGetPlanWebhookToken: builder.query<
+      ApiResponse<PlanWebhookTokenResponse>,
+      number
+    >({
+      query: (planId) => ({
+        url: `/admin/plans/subscription-plan/${planId}/webhook-token`,
         method: "GET",
-        params: params ?? undefined,
       }),
-      providesTags: ["SubscriptionPlan"],
+      providesTags: (_result, _error, id) => [
+        { type: "SubscriptionPlan", id },
+      ],
+    }),
+
+    // ADMIN: rotate plan webhook token
+    adminRotatePlanWebhookToken: builder.mutation<
+      ApiResponse<PlanWebhookTokenResponse>,
+      number
+    >({
+      query: (planId) => ({
+        url: `/admin/plans/subscription-plan/${planId}/webhook-token/rotate`,
+        method: "POST",
+      }),
+      invalidatesTags: (_result, _error, id) => [
+        "SubscriptionPlan",
+        { type: "SubscriptionPlan", id },
+      ],
     }),
   }),
 });
 
 export const {
   useAdminGetPlansQuery,
+  useListActivePlansQuery,
   useAdminGetPlanQuery,
   useAdminCreatePlanMutation,
   useAdminUpdatePlanMutation,
   useAdminDeletePlanMutation,
-  useListActivePlansQuery,
+  useAdminGetPlanWebhookTokenQuery,
+  useAdminRotatePlanWebhookTokenMutation,
 } = subscriptionPlanApi;

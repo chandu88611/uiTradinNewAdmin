@@ -24,9 +24,9 @@ const Router = () => {
 
       {/* 🔐 PROTECTED ADMIN TREE */}
       <Route 
-      // element={<RequireAdminAuth />
+      element={<RequireAdminAuth />
         
-      // }
+      }
       >
         <Route element={<AdminLayout />}>
           {adminProtectedRoutes.map((route, i) => (

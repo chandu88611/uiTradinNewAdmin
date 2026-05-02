@@ -1,33 +1,35 @@
-// src/routes/RequireAdminAuth.tsx
 import React from "react";
-import { useSelector } from "react-redux";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { isAdminUser, useGetProfileQuery } from "./services/userApi";
 
 const RequireAdminAuth: React.FC = () => {
   const location = useLocation();
 
-  const reduxToken = useSelector(
-    (state: any) => state.auth?.token
-  );
+  const {
+    data: profile,
+    isLoading,
+    isFetching,
+    isError,
+  } = useGetProfileQuery();
 
-  const storedToken =
-    typeof window !== "undefined"
-      ? localStorage.getItem("gat_admin_token")
-      : null;
+  if (isLoading || isFetching) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-100">
+        Validating admin session…
+      </div>
+    );
+  }
 
-  const hasToken = !!(reduxToken || storedToken);
-
-  if (!hasToken) {
+  if (isError || !profile || !isAdminUser(profile)) {
     return (
       <Navigate
         to="/sign-in"
         replace
-        state={{ from: location.pathname || "/admin/dashboard" }}
+        state={{ from: location.pathname }}
       />
     );
   }
 
-  // ✅ Auth OK → render nested routes (AdminLayout will be one of them)
   return <Outlet />;
 };
 

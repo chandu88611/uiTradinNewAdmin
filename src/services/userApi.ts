@@ -1,12 +1,11 @@
 import { baseApi } from "./baseApi";
 
-// ----------------------
-// Types
-// ----------------------
 export interface User {
-  id: string;
+  id: number | string;
   email: string;
   name?: string;
+  isAdmin?: boolean;
+  [key: string]: any;
 }
 
 export interface LoginPayload {
@@ -14,32 +13,36 @@ export interface LoginPayload {
   password: string;
 }
 
-export interface RegisterPayload {
-  email: string;
-  password: string;
-  name?: string;
-}
-
-export interface GooglePayload {
-  id_token: string;
-}
-
 export interface LoginResponse {
   message: string;
-  user?: User;
-  tokens: {
-    access: string;
-    refresh: string;
-  };
+  user: User;
 }
 
-// ----------------------
-// userApi Service
-// ----------------------
+export interface ProfileResponse {
+  user?: User;
+  data?: User;
+  message?: string;
+}
+
+export interface GenericResponse {
+  message: string;
+}
+
+export const isAdminUser = (user?: User | null): boolean => {
+  return user?.isAdmin === true;
+};
+
+const normalizeProfileResponse = (response: ProfileResponse | User): User => {
+  const maybeResponse = response as ProfileResponse;
+
+  if (maybeResponse.user) return maybeResponse.user;
+  if (maybeResponse.data) return maybeResponse.data;
+
+  return response as User;
+};
+
 export const userApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
-
-    // ---------------- LOGIN ----------------
     login: builder.mutation<LoginResponse, LoginPayload>({
       query: (body) => ({
         url: "/auth/login",
@@ -49,56 +52,32 @@ export const userApi = baseApi.injectEndpoints({
       invalidatesTags: ["User"],
     }),
 
-    // ---------------- REGISTER ----------------
-    register: builder.mutation<LoginResponse, RegisterPayload>({
-      query: (body) => ({
-        url: "/auth/register",
-        method: "POST",
-        body,
+    getProfile: builder.query<User, void>({
+      query: () => ({
+        url: "/auth/me",
+        method: "GET",
       }),
-      invalidatesTags: ["User"],
+      transformResponse: (response: ProfileResponse | User): User => {
+        return normalizeProfileResponse(response);
+      },
+      providesTags: ["User"],
     }),
 
-    // ---------------- GOOGLE LOGIN ----------------
-    googleLogin: builder.mutation<LoginResponse, GooglePayload>({
-      query: (body) => ({
-        url: "/auth/google",
-        method: "POST",
-        body,
-      }),
-      invalidatesTags: ["User"],
-    }),
-
-    // ---------------- REFRESH TOKEN ----------------
-    refreshToken: builder.mutation<
-      { access: string; refresh: string },
-      { refreshToken: string }
-    >({
-      query: (body) => ({
-        url: "/auth/refresh",
-        method: "POST",
-        body,
-      }),
-      invalidatesTags: ["User"],
-    }),
-
-    // ---------------- LOGOUT ----------------
-    revokeToken: builder.mutation<{ message: string }, { refreshToken: string }>({
-      query: (body) => ({
+    logout: builder.mutation<GenericResponse, void>({
+      query: () => ({
         url: "/auth/revoke",
         method: "POST",
-        body,
       }),
       invalidatesTags: ["User"],
     }),
   }),
+
+  overrideExisting: false,
 });
 
-// export hooks
 export const {
   useLoginMutation,
-  useRegisterMutation,
-  useGoogleLoginMutation,
-  useRefreshTokenMutation,
-  useRevokeTokenMutation,
+  useGetProfileQuery,
+  useLazyGetProfileQuery,
+  useLogoutMutation,
 } = userApi;
