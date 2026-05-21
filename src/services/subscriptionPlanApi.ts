@@ -1,14 +1,32 @@
 import { baseApi } from "./baseApi";
 
-export type PlanTypeCode = "BASIC" | "PREMIUM" | "ULTRA" | string;
-export type MarketCode = "FOREX" | "CRYPTO" | "INDIA" | string;
+export type PlanTypeCode = "STRATEGY" | "BASIC" | "PREMIUM" | "ULTRA" | string;
+export type MarketCode = "FOREX" | "CRYPTO" | "INDIAN" | string;
 export type BillingInterval = "monthly" | "yearly" | "lifetime" | string;
 
+export interface PlanType {
+  id: string;
+  code: string;
+  name: string;
+  createdAt?: string;
+}
+
+export interface Market {
+  id: number;
+  code: MarketCode;
+  name: string;
+  createdAt?: string;
+}
+
 export interface PlanPricing {
+  id?: number;
+  planId?: number;
   priceInr?: number;
   currency?: string;
   interval?: BillingInterval;
   isFree?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface PlanLimits {
@@ -21,35 +39,77 @@ export interface PlanLimits {
 
 export type PlanFeatures = Record<string, any>;
 
+export interface PlanFeatureRow {
+  id?: number;
+  planId?: number;
+  featureKey: string;
+  featureValue: string;
+  createdAt?: string;
+}
+
+export interface Strategy {
+  id: string | number;
+  strategyCode?: string;
+  name: string;
+  description?: string;
+  category?: string;
+  version?: number;
+  defaultParams?: Record<string, any>;
+  riskProfile?: string;
+  capitalRequirement?: string;
+  isActive?: boolean;
+  isDeprecated?: boolean;
+  isCopyable?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlanStrategy {
+  id: string | number;
+  planId: number;
+  strategyId: string | number;
+  createdAt?: string;
+  strategy?: Strategy;
+}
+
 export interface SubscriptionPlan {
   id: number;
+  planTypeId?: string;
+  marketId?: number;
+
   name: string;
   description?: string | null;
   isActive?: boolean;
 
-  planTypeCode?: PlanTypeCode;
-  marketCode?: MarketCode;
-
-  pricing?: PlanPricing | null;
-  limits?: PlanLimits | null;
-  features?: PlanFeatures | null;
   metadata?: Record<string, any> | null;
-
-  strategyId?: number | null;
-
-  webhookToken?: string | null;
 
   createdAt?: string;
   updatedAt?: string;
 
-  // keep backward compatibility if backend returns old fields also
-  planCode?: string;
-  priceCents?: number;
-  currency?: string;
-  interval?: BillingInterval;
-  category?: string;
-  executionFlow?: string;
-  featureFlags?: Record<string, any> | null;
+  planType?: PlanType | null;
+  market?: Market | null;
+  pricing?: PlanPricing | null;
+  limits?: PlanLimits | null;
+
+  features?: PlanFeatureRow[] | PlanFeatures | null;
+
+  bundleItems?: any[];
+  planStrategies?: PlanStrategy[];
+
+  strategy?: {
+    id: number | string;
+    strategyCode?: string;
+    name: string;
+    isActive?: boolean;
+  } | null;
+
+  subscriberAlreadyHasPlan?: boolean;
+
+  // Backward compatibility
+  planTypeCode?: PlanTypeCode;
+  marketCode?: MarketCode;
+  strategyId?: number | string | null;
+  webhookToken?: string | null;
 }
 
 export interface PlansQuery {
@@ -75,7 +135,7 @@ export interface CreatePlanPayload {
   limits?: PlanLimits;
   features?: PlanFeatures;
 
-  strategyId?: number | null;
+  strategyId?: number | string | null;
 }
 
 export interface UpdatePlanPayload {
@@ -92,12 +152,14 @@ export interface UpdatePlanPayload {
   limits?: Partial<PlanLimits>;
   features?: PlanFeatures;
 
-  strategyId?: number | null;
+  strategyId?: number | string | null;
 }
 
 export interface ApiResponse<T> {
   message: string;
   data: T;
+  subscriberHasAnyActivePlan?: boolean;
+  subscriberActivePlanIds?: number[];
 }
 
 export interface PlanWebhookTokenResponse {
@@ -107,7 +169,6 @@ export interface PlanWebhookTokenResponse {
 
 export const subscriptionPlanApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
-    // ADMIN: list all plans
     adminGetPlans: builder.query<
       ApiResponse<SubscriptionPlan[] | [SubscriptionPlan[], number]>,
       PlansQuery | void
@@ -120,7 +181,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       providesTags: ["SubscriptionPlan"],
     }),
 
-    // PUBLIC/APP: active plans list
     listActivePlans: builder.query<
       ApiResponse<SubscriptionPlan[] | [SubscriptionPlan[], number]>,
       PlansQuery | void
@@ -133,7 +193,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       providesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: get single plan
     adminGetPlan: builder.query<ApiResponse<SubscriptionPlan>, number>({
       query: (planId) => ({
         url: `/admin/plans/subscription-plan/${planId}`,
@@ -144,7 +203,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       ],
     }),
 
-    // ADMIN: create plan
     adminCreatePlan: builder.mutation<
       ApiResponse<SubscriptionPlan>,
       CreatePlanPayload
@@ -157,7 +215,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       invalidatesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: update plan
     adminUpdatePlan: builder.mutation<
       ApiResponse<SubscriptionPlan>,
       { planId: number; body: UpdatePlanPayload }
@@ -173,7 +230,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       ],
     }),
 
-    // ADMIN: soft delete/deactivate plan
     adminDeletePlan: builder.mutation<ApiResponse<unknown>, number>({
       query: (planId) => ({
         url: `/admin/plans/subscription-plan/${planId}`,
@@ -182,7 +238,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       invalidatesTags: ["SubscriptionPlan"],
     }),
 
-    // ADMIN: get plan webhook token
     adminGetPlanWebhookToken: builder.query<
       ApiResponse<PlanWebhookTokenResponse>,
       number
@@ -196,7 +251,6 @@ export const subscriptionPlanApi = baseApi.injectEndpoints({
       ],
     }),
 
-    // ADMIN: rotate plan webhook token
     adminRotatePlanWebhookToken: builder.mutation<
       ApiResponse<PlanWebhookTokenResponse>,
       number
